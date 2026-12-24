@@ -568,6 +568,10 @@ this policy rather than legacy TOML or environment overrides. Then call
 serialized-result ceiling, use a smaller attachment; the server does not create
 a temporary URL or split the blob into chunks.
 
+If the client replaces the attachment with extracted text, call
+`get_attachment_content` with `encoding="base64"`. The result is JSON text with
+the exact bytes in `content_base64` and a `sha256` digest to verify them.
+
 ## Attachment download is denied
 
 The tool is visible even when permission is disabled. Enable it explicitly:

@@ -306,8 +306,9 @@ plane.
 10. The catalog and raw stdio tests cover `list_email_tags`, tag-aware
     `list_emails_metadata` and `get_emails_content`, `set_email_tags`, and
     `get_attachment_content`, including defaults, semantic-name inputs,
-    annotations, schemas, one-copy embedded blob content, the global result
-    ceiling, and policy failures.
+    annotations, schemas, one-copy embedded blob content, the optional `encoding`
+    input (unchanged `resource` default, exact `base64` JSON text round trip, and
+    rejection of other values), the global result ceiling, and policy failures.
 11. The catalog and raw stdio tests cover `create_mailbox` as an additive,
     non-destructive, idempotent, open-world tool whose structured result reports
     the mailbox, a `created`/`already_exists`/`unknown` status, and

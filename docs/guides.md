@@ -364,7 +364,9 @@ enable_attachment_content = true
 In managed mode, enable **Allow attachments to be returned through MCP** in the
 local management UI instead. Then call `get_attachment_content` with the message
 ID and filename returned by `get_emails_content`. The tool returns the attachment
-as one embedded binary resource without creating a local file. This setting is
+as one embedded binary resource without creating a local file. If the client
+shows extracted text instead of the file, pass `encoding="base64"` to receive the
+exact bytes and their SHA-256 digest as JSON text. This setting is
 independent of `enable_attachment_download`; enable only the mode your client
 uses. The complete encoded result must fit the server's existing global result
 ceiling.

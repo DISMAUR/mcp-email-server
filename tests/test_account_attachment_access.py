@@ -7,8 +7,10 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import SecretStr
 
+from mcp_email_server import app as app_module
 from mcp_email_server import config as config_module
 from mcp_email_server.adapters.authority import resolve_local_account
 from mcp_email_server.adapters.protocol import require_protocol_access
@@ -19,6 +21,7 @@ from mcp_email_server.application.reads import (
     AttachmentDownloadService,
     AttachmentPayload,
     DownloadAttachmentCommand,
+    ReadProviderError,
 )
 from mcp_email_server.bootstrap import BOOTSTRAP_VERSION
 from mcp_email_server.config import EmailServer, Settings, clear_settings_cache
@@ -154,6 +157,87 @@ async def test_legacy_account_override_enables_content_only_for_contabilidad(
     await _assert_content_denied("info")
     # Content transfer does not imply filesystem downloads for the same account.
     await _assert_download_denied("contabilidad")
+
+
+async def _content_tool_error(account_name: str, encoding: str) -> str:
+    with (
+        patch("mcp_email_server.app.get_attachment_content_command", _content_service().execute),
+        pytest.raises(ToolError) as error,
+    ):
+        await app_module.mcp.call_tool(
+            "get_attachment_content",
+            {
+                "account_name": account_name,
+                "email_id": "7",
+                "attachment_name": "Factura_26338.pdf",
+                "encoding": encoding,
+            },
+        )
+    return str(error.value)
+
+
+@pytest.mark.asyncio
+async def test_content_tool_denies_a_disabled_account_identically_in_both_encodings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _use_legacy_config(
+        monkeypatch,
+        tmp_path,
+        _legacy_account("info", "enable_attachment_content = false\n")
+        + _legacy_account("contabilidad", "enable_attachment_content = true\n"),
+    )
+
+    with patch.object(ClassicReadProvider, "fetch_attachment", AsyncMock(return_value=_PAYLOAD)) as fetch:
+        errors = [await _content_tool_error("info", encoding) for encoding in ("resource", "base64")]
+
+    fetch.assert_not_awaited()
+    assert errors[0] == errors[1]
+    assert "Attachment content transfer is disabled for account 'info'." in errors[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("encoding", ["resource", "base64"])
+async def test_content_tool_rechecks_a_policy_revoked_during_the_fetch_in_both_encodings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, encoding: str
+) -> None:
+    config_path = _use_legacy_config(
+        monkeypatch, tmp_path, _legacy_account("contabilidad", "enable_attachment_content = true\n")
+    )
+
+    async def revoke_during_fetch(*_args, **_kwargs) -> AttachmentPayload:
+        content = config_path.read_text().replace(
+            "enable_attachment_content = true", "enable_attachment_content = false"
+        )
+        config_path.write_text(content)
+        clear_settings_cache()
+        return _PAYLOAD
+
+    with patch.object(ClassicReadProvider, "fetch_attachment", side_effect=revoke_during_fetch) as fetch:
+        error = await _content_tool_error("contabilidad", encoding)
+
+    fetch.assert_awaited_once()
+    assert "Attachment content transfer is disabled for account 'contabilidad'." in error
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        ReadProviderError("provider_failure: attachment download failed"),
+        # A sender outside the allowlist fails exactly like a missing message.
+        ValueError("Failed to fetch email with UID 7"),
+    ],
+)
+async def test_content_tool_reports_provider_failures_identically_in_both_encodings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: Exception
+) -> None:
+    _use_legacy_config(monkeypatch, tmp_path, _legacy_account("contabilidad", "enable_attachment_content = true\n"))
+
+    with patch.object(ClassicReadProvider, "fetch_attachment", AsyncMock(side_effect=failure)):
+        errors = [await _content_tool_error("contabilidad", encoding) for encoding in ("resource", "base64")]
+
+    assert errors[0] == errors[1]
+    assert str(failure) in errors[1]
 
 
 @pytest.mark.asyncio

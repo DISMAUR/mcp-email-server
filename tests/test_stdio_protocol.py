@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import importlib.metadata
 import json
 import os
@@ -179,6 +180,33 @@ async def test_raw_stdio_initialization_catalog_stdout_purity_and_idle_eof(tmp_p
         await server.close_stdin()
         assert await server.wait() == 0
         assert all(frame["jsonrpc"] == "2.0" for frame in server.frames)
+
+
+@pytest.mark.asyncio
+async def test_raw_stdio_returns_base64_attachment_as_one_json_text(tmp_path: Path) -> None:
+    async with _server(tmp_path, probe=True) as server:
+        await server.initialize()
+        await server.send({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "get_attachment_content",
+                "arguments": {
+                    "account_name": "work",
+                    "email_id": "7",
+                    "attachment_name": "private-report.bin",
+                    "encoding": "base64",
+                },
+            },
+        })
+        result = (await server.response(2))["result"]
+
+    assert "structuredContent" not in result
+    assert [item["type"] for item in result["content"]] == ["text"]
+    document = json.loads(result["content"][0]["text"])
+    assert document["filename"] == "private-report.bin"
+    assert base64.b64decode(document["content_base64"], validate=True) == b"raw-stdio-attachment"
 
 
 @pytest.mark.asyncio
