@@ -96,6 +96,16 @@ class CreateMailboxResult(BaseModel):
     )
 
 
+class AttachmentContentResponse(BaseModel):
+    """Attachment bytes carried as JSON text instead of an embedded resource"""
+
+    filename: str
+    mime_type: str
+    size_bytes: int
+    sha256: str
+    content_base64: str
+
+
 class AttachmentDownloadResponse(BaseModel):
     """Attachment download response"""
 

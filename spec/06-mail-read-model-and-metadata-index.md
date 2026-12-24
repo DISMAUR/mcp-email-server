@@ -256,9 +256,13 @@ current account authority as attachment materialization, but performs no
 filesystem write. It has the independent `enable_attachment_content` policy,
 which defaults to `false` because the default product mode is a local client with
 filesystem access. Operators of ChatGPT apps and other clients without a shared
-filesystem enable it explicitly. The tool returns one content-only MCP embedded
-blob resource with filename metadata, MIME type, exact size, an opaque response
-URI, and the original decoded bytes. The blob appears exactly once and the
+filesystem enable it explicitly. By default the tool returns one content-only MCP
+embedded blob resource with filename metadata, MIME type, exact size, an opaque
+response URI, and the original decoded bytes. The optional `encoding="base64"`
+form instead returns one JSON text item with the filename, MIME type, exact size,
+SHA-256 digest, and base64 of the same bytes, for clients that cannot preserve
+embedded resources. Policy and authority checks do not depend on the form. In
+both forms the blob appears exactly once, without structured content, and the
 canonical complete MCP result must fit the existing global serialized-result
 ceiling; there is no second configurable or attachment-specific inline limit.
 `download_attachment` remains unchanged.

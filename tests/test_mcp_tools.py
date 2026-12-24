@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import json
 import re
 from dataclasses import replace
@@ -1531,6 +1532,91 @@ async def test_attachment_blob_survives_fastmcp_tool_adapter_without_structured_
     assert isinstance(embedded.resource, BlobResourceContents)
     assert embedded.resource.blob == "cG5n"
     assert embedded.meta == {"filename": "photo.png", "size": 3}
+
+
+async def _call_attachment_content(payload: AttachmentPayload, **arguments: str) -> CallToolResult:
+    with (
+        patch("mcp_email_server.app.get_attachment_content_command", AsyncMock(return_value=payload)),
+        patch("mcp_email_server.app.secrets.token_urlsafe", return_value="opaque-token"),
+    ):
+        result = await app_module.mcp.call_tool(
+            "get_attachment_content",
+            {"account_name": "work", "email_id": "7", "attachment_name": payload.attachment_name, **arguments},
+        )
+    assert isinstance(result, CallToolResult)
+    return result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("filename", "mime_type", "content"),
+    [
+        ("report.pdf", "application/pdf", b"%PDF-1.7\n\x00\xff\xfe\r\n" + bytes(range(256)) * 40 + b"\n%%EOF\n"),
+        ("vacío.bin", "application/octet-stream", b""),
+        ("Factura_nº_26338_año_日本.pdf", "application/pdf", b"%PDF-1.7\n\x00\xff\xfe"),
+    ],
+)
+async def test_base64_attachment_text_round_trips_exact_bytes_through_fastmcp(
+    filename: str, mime_type: str, content: bytes
+) -> None:
+    result = await _call_attachment_content(AttachmentPayload("7", filename, mime_type, content), encoding="base64")
+
+    assert result.isError is False
+    assert result.structuredContent is None
+    assert len(result.content) == 1
+    item = result.content[0]
+    assert isinstance(item, TextContent)
+    document = json.loads(item.text)
+    assert document == {
+        "filename": filename,
+        "mime_type": mime_type,
+        "size_bytes": len(content),
+        "sha256": hashlib.sha256(content).hexdigest(),
+        "content_base64": base64.b64encode(content).decode("ascii"),
+    }
+    assert base64.b64decode(document["content_base64"], validate=True) == content
+
+
+@pytest.mark.asyncio
+async def test_explicit_resource_encoding_matches_the_default_attachment_result() -> None:
+    payload = AttachmentPayload("7", "report.pdf", "application/pdf", b"%PDF-1.7\n\x00\xff\xfe")
+
+    default = await _call_attachment_content(payload)
+
+    assert isinstance(default.content[0], EmbeddedResource)
+    assert await _call_attachment_content(payload, encoding="resource") == default
+
+
+@pytest.mark.asyncio
+async def test_unknown_attachment_encoding_is_rejected_before_the_read() -> None:
+    command_handler = AsyncMock()
+    with (
+        patch("mcp_email_server.app.get_attachment_content_command", command_handler),
+        pytest.raises(ToolError, match="Input should be 'resource' or 'base64'"),
+    ):
+        await app_module.mcp.call_tool(
+            "get_attachment_content",
+            {"account_name": "work", "email_id": "7", "attachment_name": "report.pdf", "encoding": "hex"},
+        )
+    command_handler.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_base64_attachment_limit_error_reports_a_size_that_fits() -> None:
+    oversized = AttachmentPayload("7", "report.pdf", "application/pdf", b"\xff" * (6 * 1_024 * 1_024))
+
+    with pytest.raises(ToolError, match=r"limit_exceeded: the 6291456-byte attachment .*global result limit") as error:
+        await _call_attachment_content(oversized, encoding="base64")
+
+    reported = re.search(r"about 6\.0 MiB \((\d+) bytes\) fit", str(error.value))
+    assert reported is not None
+    largest = int(reported.group(1))
+    fitting = replace(oversized, content=b"\xff" * largest)
+    item = (await _call_attachment_content(fitting, encoding="base64")).content[0]
+    assert isinstance(item, TextContent)
+    assert json.loads(item.text)["size_bytes"] == largest
+    with pytest.raises(ToolError, match="limit_exceeded"):
+        await _call_attachment_content(replace(oversized, content=b"\xff" * (largest + 1)), encoding="base64")
 
 
 # --- Inline (base64) attachments ------------------------------------------------

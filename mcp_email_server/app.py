@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -54,11 +55,13 @@ from mcp_email_server.application.protocol import (
     parse_commands,
 )
 from mcp_email_server.application.reads import (
+    AttachmentPayload,
     DownloadAttachmentCommand,
     GetEmailContentQuery,
     ListMailboxesQuery,
 )
 from mcp_email_server.emails.models import (
+    AttachmentContentResponse,
     AttachmentDownloadResponse,
     CreateMailboxResult,
     EmailContentBatchResponse,
@@ -1400,9 +1403,41 @@ async def create_mailbox(
     )
 
 
+def _attachment_resource_result(payload: AttachmentPayload, blob: str) -> CallToolResult:
+    uri = f"email-attachment://content/{secrets.token_urlsafe(18)}"
+    resource = BlobResourceContents.model_validate({
+        "uri": uri,
+        "mimeType": payload.mime_type,
+        "blob": blob,
+    })
+    embedded = EmbeddedResource.model_validate({
+        "type": "resource",
+        "resource": resource,
+        "_meta": {
+            "filename": payload.attachment_name,
+            "size": len(payload.content),
+        },
+    })
+    return CallToolResult(content=[embedded])
+
+
+def _attachment_base64_result(payload: AttachmentPayload, blob: str) -> CallToolResult:
+    response = AttachmentContentResponse(
+        filename=payload.attachment_name,
+        mime_type=payload.mime_type,
+        size_bytes=len(payload.content),
+        sha256=hashlib.sha256(payload.content).hexdigest(),
+        content_base64=blob,
+    )
+    # No structuredContent: a second copy of the blob would halve the largest attachment that fits.
+    return CallToolResult(content=[TextContent(type="text", text=response.model_dump_json())])
+
+
 @mcp.tool(
     description=(
         "Read one email attachment as an MCP embedded binary resource without writing a local file. "
+        "Use encoding='base64' to receive the exact bytes as JSON text when the client cannot save embedded "
+        "resources. "
         "This independent transfer mode requires enable_attachment_content=true for the account; an account "
         "setting overrides the global one. Attachments up to about 6 MiB fit the MCP result limit."
     ),
@@ -1431,6 +1466,14 @@ async def get_attachment_content(
             description="The mailbox containing the email.",
         ),
     ] = "INBOX",
+    encoding: Annotated[
+        Literal["resource", "base64"],
+        Field(
+            description="Result form. 'resource' returns an MCP embedded binary resource. 'base64' returns one JSON "
+            "text with filename, mime_type, size_bytes, sha256 (hex digest of the decoded bytes), and content_base64 "
+            "(standard base64 without line breaks).",
+        ),
+    ] = "resource",
 ) -> CallToolResult:
     payload = await get_attachment_content_command(
         DownloadAttachmentCommand(
@@ -1440,22 +1483,11 @@ async def get_attachment_content(
             mailbox=mailbox,
         )
     )
-    uri = f"email-attachment://content/{secrets.token_urlsafe(18)}"
     blob = base64.b64encode(payload.content).decode("ascii")
-    resource = BlobResourceContents.model_validate({
-        "uri": uri,
-        "mimeType": payload.mime_type,
-        "blob": blob,
-    })
-    embedded = EmbeddedResource.model_validate({
-        "type": "resource",
-        "resource": resource,
-        "_meta": {
-            "filename": payload.attachment_name,
-            "size": len(payload.content),
-        },
-    })
-    result = CallToolResult(content=[embedded])
+    if encoding == "base64":
+        result = _attachment_base64_result(payload, blob)
+    else:
+        result = _attachment_resource_result(payload, blob)
     serialized = result.model_dump_json(by_alias=True, exclude_none=True).encode("utf-8")
     try:
         validate_serialized_result(serialized)

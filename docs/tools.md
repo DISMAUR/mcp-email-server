@@ -855,6 +855,24 @@ It is independently enabled with `enable_attachment_content=true`; enabling file
 download does not enable MCP content transfer. The complete serialized tool
 result must fit the server's existing global result ceiling.
 
+The optional `encoding` parameter selects the result form. The default,
+`resource`, returns the embedded resource described above. Use `base64` when the
+client cannot save embedded resources or converts them to extracted text. It
+returns one text item containing this JSON object:
+
+| Field            | Meaning                                                      |
+| ---------------- | ------------------------------------------------------------ |
+| `filename`       | Attachment filename.                                         |
+| `mime_type`      | MIME type of the attachment.                                 |
+| `size_bytes`     | Decoded size in bytes.                                       |
+| `sha256`         | Hexadecimal SHA-256 digest of the decoded bytes.             |
+| `content_base64` | Decoded bytes as standard padded base64 without line breaks. |
+
+Decode `content_base64`, then compare the size and digest to confirm that the
+file arrived intact. The result has no `structuredContent`, so the content is
+sent only once and attachments up to about 6 MiB fit in either form. Both forms
+apply the same account policy, sender allowlist, and result ceiling.
+
 ### `download_attachment`
 
 Downloads one named attachment from a message to the server host. By default,

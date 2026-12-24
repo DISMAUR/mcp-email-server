@@ -2135,7 +2135,7 @@
         },
         {
             "name": "get_attachment_content",
-            "description": "Read one email attachment as an MCP embedded binary resource without writing a local file. This independent transfer mode requires enable_attachment_content=true for the account; an account setting overrides the global one. Attachments up to about 6 MiB fit the MCP result limit.",
+            "description": "Read one email attachment as an MCP embedded binary resource without writing a local file. Use encoding='base64' to receive the exact bytes as JSON text when the client cannot save embedded resources. This independent transfer mode requires enable_attachment_content=true for the account; an account setting overrides the global one. Attachments up to about 6 MiB fit the MCP result limit.",
             "inputSchema": {
                 "properties": {
                     "account_name": {
@@ -2162,6 +2162,13 @@
                         "description": "The mailbox containing the email.",
                         "maxLength": 1024,
                         "title": "Mailbox",
+                        "type": "string"
+                    },
+                    "encoding": {
+                        "default": "resource",
+                        "description": "Result form. 'resource' returns an MCP embedded binary resource. 'base64' returns one JSON text with filename, mime_type, size_bytes, sha256 (hex digest of the decoded bytes), and content_base64 (standard base64 without line breaks).",
+                        "enum": ["resource", "base64"],
+                        "title": "Encoding",
                         "type": "string"
                     }
                 },
